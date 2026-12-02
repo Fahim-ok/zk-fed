@@ -407,9 +407,16 @@ Full output: [`docs/results/e2e_results.md`](docs/results/e2e_results.md) and `e
 
 ## 12. Team
 
-| Member | Responsibility |
+Md Fahim Ul Islam led the project and did all of the code, the
+implementation and the major writing. The other members helped discuss the
+idea and helped with some of the writing.
+
+| Member | Contribution |
 |---|---|
-| Md Fahim Ul Islam (lead) | Smart contracts and interfaces, tests and deployment scripts, Circom circuit and trusted setup, verifier integration, off-chain nodes, experiments, documentation, literature review, meetings |
+| Md Fahim Ul Islam (lead) | Project lead. All code and implementation: smart contracts and interfaces, tests and deployment scripts, Circom circuit and trusted setup, verifier integration, off-chain nodes, end-to-end run and experiments. Major writing: proposal, README and documentation. Literature review and team meetings. |
+| Faisal Al-Qahtani | Helped discuss the project idea and helped with some of the writing |
+| Sri Vignesh Madasu | Helped discuss the project idea and helped with some of the writing |
+| Meshari Alqahtani | Helped discuss the project idea and helped with some of the writing |
 
 ## License
 
