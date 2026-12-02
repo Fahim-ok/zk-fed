@@ -1,0 +1,118 @@
+{
+  "note": "Gas per call; rounds use MockVerifier and add the measured cost of real Groth16 verification to each submission.",
+  "verification": {
+    "MockVerifier": 183267,
+    "FixtureGroth16Verifier": 389361,
+    "verifyProofCall": 235258,
+    "deployVerifier": 411430
+  },
+  "realVerificationExtraPerSubmission": 206094,
+  "deployGas": {
+    "FedRewardToken": 764539,
+    "Registry": 1198182,
+    "MockVerifier": 198551,
+    "RoundManager": 3989788,
+    "DisputeResolver": 1823326,
+    "Groth16Verifier": 411430
+  },
+  "rounds": [
+    {
+      "clients": 4,
+      "startRound": 159314,
+      "submitUpdate": 162747,
+      "advanceToReveal": 33237,
+      "revealUpdate": 123277,
+      "advanceToAggregate": 52496,
+      "postAggregate": 158089,
+      "finalizeRound": 321906,
+      "openChallenge": 332159,
+      "castVote": 66074,
+      "resolveOverturn": 165308,
+      "roundTotal": 2693514
+    },
+    {
+      "clients": 8,
+      "startRound": 159314,
+      "submitUpdate": 162747,
+      "advanceToReveal": 33237,
+      "revealUpdate": 123277,
+      "advanceToAggregate": 71516,
+      "postAggregate": 177817,
+      "finalizeRound": 549170,
+      "openChallenge": 374510,
+      "castVote": 66074,
+      "resolveOverturn": 189636,
+      "roundTotal": 4927998
+    },
+    {
+      "clients": 16,
+      "startRound": 159314,
+      "submitUpdate": 162747,
+      "advanceToReveal": 33237,
+      "revealUpdate": 123277,
+      "advanceToAggregate": 109556,
+      "postAggregate": 217285,
+      "finalizeRound": 1003698,
+      "openChallenge": 459212,
+      "castVote": 66074,
+      "resolveOverturn": 238292,
+      "roundTotal": 9396978
+    },
+    {
+      "clients": 32,
+      "startRound": 159314,
+      "submitUpdate": 162747,
+      "advanceToReveal": 33237,
+      "revealUpdate": 123289,
+      "advanceToAggregate": 185636,
+      "postAggregate": 296221,
+      "finalizeRound": 1912754,
+      "openChallenge": 628624,
+      "castVote": 66074,
+      "resolveOverturn": 335604,
+      "roundTotal": 18335322
+    },
+    {
+      "clients": 64,
+      "startRound": 159314,
+      "submitUpdate": 162747,
+      "advanceToReveal": 33237,
+      "revealUpdate": 123289,
+      "advanceToAggregate": 337796,
+      "postAggregate": 454093,
+      "finalizeRound": 3730866,
+      "openChallenge": 967472,
+      "castVote": 66074,
+      "resolveOverturn": 530228,
+      "roundTotal": 36211626
+    },
+    {
+      "clients": 128,
+      "startRound": 159314,
+      "submitUpdate": 162747,
+      "advanceToReveal": 33237,
+      "revealUpdate": 123289,
+      "advanceToAggregate": 642116,
+      "postAggregate": 769837,
+      "finalizeRound": 7367090,
+      "openChallenge": 1645263,
+      "castVote": 66074,
+      "resolveOverturn": 919476,
+      "roundTotal": 71964234
+    },
+    {
+      "clients": 255,
+      "startRound": 159314,
+      "submitUpdate": 162747,
+      "advanceToReveal": 33237,
+      "revealUpdate": 123301,
+      "advanceToAggregate": 1246001,
+      "postAggregate": 1396393,
+      "finalizeRound": 14582722,
+      "openChallenge": 2990634,
+      "castVote": 66074,
+      "resolveOverturn": 1691890,
+      "roundTotal": 142913877
+    }
+  ]
+}

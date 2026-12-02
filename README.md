@@ -378,6 +378,25 @@ Median gas per call in this run:
 
 Full output: [`docs/results/e2e_results.md`](docs/results/e2e_results.md) and `e2e_results.json`.
 
+### 10.3 Gas as the number of clients grows
+
+`npm run gas-scaling` (about 20 s) runs rounds with 4 to 255 clients and
+measures every call. Real Groth16 verification adds 206,094 gas to each
+`submitUpdate`.
+
+| Clients | `finalizeRound` | `openChallenge` | Whole round | Per client |
+|---|---|---|---|---|
+| 4 | 321,906 | 332,159 | 2.69M | 673k |
+| 16 | 1,003,698 | 459,212 | 9.40M | 587k |
+| 64 | 3,730,866 | 967,472 | 36.2M | 566k |
+| 255 | 14,582,722 | 2,990,634 | 142.9M | 560k |
+
+`finalizeRound` grows by about 56.8k gas per client. At 255 clients it uses
+87% of the 16.78M per-transaction gas cap (EIP-7825), so the 256-submission
+limit of the accepted-set bitmap keeps every call under the cap. Deploying all
+five contracts costs 8.19M gas once. Full table:
+[`docs/results/gas_scaling.md`](docs/results/gas_scaling.md).
+
 ## 11. Design decisions and limitations
 
 **Decisions**
