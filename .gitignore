@@ -25,6 +25,8 @@ __pycache__/
 venv/
 offchain/data/
 offchain/runs/
+offchain/store/
+.pytest_cache/
 
 # OS / editors
 .DS_Store

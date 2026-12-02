@@ -1,4 +1,4 @@
-"""Fixed-point encoding of LoRA updates.
+"""Fixed-point encoding of model updates.
 
 The circuit works over integers, so a floating-point update is scaled,
 rounded and clipped to signed 16-bit values before proving. The same
@@ -12,7 +12,7 @@ import numpy as np
 
 INT16_MIN, INT16_MAX = -(2**15), 2**15 - 1
 # BN254 scalar field modulus used by circom/snarkjs
-BN254_P =21888242871839275222246405745257275088548364400416034343698204186575808495617
+BN254_P = 21888242871839275222246405745257275088548364400416034343698204186575808495617
 
 
 def quantize(update: np.ndarray, scale: float) -> np.ndarray:

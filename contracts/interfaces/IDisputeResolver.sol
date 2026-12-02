@@ -27,6 +27,7 @@ interface IDisputeResolver {
     );
     event VoteCast(uint256 indexed disputeId, address indexed voter, bool supportChallenger);
     event DisputeResolved(uint256 indexed disputeId, uint256 indexed roundId, bool challengerWon);
+    event ParamsUpdated(uint256 challengeBond, uint64 votingDuration, uint32 quorum);
 
     /**
      * @notice Challenges the aggregate of a round during its challenge window.

@@ -37,6 +37,10 @@ interface IRoundManager {
     event RoundDisputed(uint256 indexed roundId);
     event AggregateOverturned(uint256 indexed roundId, address indexed challenger);
     event RoundFinalized(uint256 indexed roundId, bytes32 modelHash, uint256 rewardedClients);
+    /// @notice A backup aggregator was assigned after a timeout or an overturned aggregate.
+    event AggregatorReassigned(uint256 indexed roundId, address indexed previous, address indexed backup, uint64 newDeadline);
+    /// @notice Governance changed the protocol parameters (only between rounds).
+    event ConfigUpdated(FedTypes.RoundConfig config);
 
     // ------------------------------------------------------------------
     // Round lifecycle
@@ -87,8 +91,10 @@ interface IRoundManager {
     /**
      * @notice Moves a round to its next phase after the current deadline.
      * @dev Anyone may call it. Leaving Reveal slashes clients that never
-     *      revealed; leaving Aggregate without a posted model slashes the
-     *      aggregator and closes the round without a model update.
+     *      revealed. Leaving Aggregate without a posted model slashes the
+     *      aggregator and assigns one backup aggregator; if the backup also
+     *      times out (or none is eligible), the round closes without a model
+     *      update.
      */
     function advancePhase(uint256 roundId) external;
 
@@ -109,6 +115,10 @@ interface IRoundManager {
 
     /**
      * @notice Applies the outcome of a dispute.
+     * @dev If the aggregate is overturned, the aggregator is slashed, its bond
+     *      goes to the challenger, and the round returns to the Aggregate phase
+     *      with a backup aggregator so honest clients' revealed updates are not
+     *      lost. Without an eligible backup the round closes unchanged.
      * @param aggregateUpheld True if the aggregate stands; the round is then finalized normally.
      * @param challenger Receives the aggregator's bond if the aggregate is overturned.
      */

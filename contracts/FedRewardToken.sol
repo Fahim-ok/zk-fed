@@ -16,8 +16,11 @@ import {IFedRewardToken} from "./interfaces/IFedRewardToken.sol";
 contract FedRewardToken is ERC20, AccessControl, IFedRewardToken {
     bytes32 public constant MINTER_ROLE = keccak256("MINTER_ROLE");
 
+    error ZeroAddress();
+
     /// @param admin Address allowed to grant MINTER_ROLE (granted to the RoundManager at deployment).
     constructor(address admin) ERC20("FedChain Reward", "FCR") {
+        if (admin == address(0)) revert ZeroAddress();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
     }
 

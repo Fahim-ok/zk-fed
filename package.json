@@ -1,17 +1,21 @@
 {
   "name": "zk-fedchain",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "CSE 540 Group 30: blockchain-governed federated fine-tuning with zero-knowledge verified updates",
   "private": true,
   "license": "MIT",
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",
+    "coverage": "hardhat coverage",
     "demo": "hardhat run scripts/demo.js",
     "node": "hardhat node",
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
     "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia",
-    "circuit:build": "bash circuits/build_circuit.sh"
+    "circuit:build": "bash circuits/build_circuit.sh",
+    "e2e": "python3 -m offchain.run_e2e",
+    "experiments": "python3 -m offchain.experiments.run_attacks",
+    "test:python": "python3 -m pytest -q offchain/tests"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
@@ -21,6 +25,7 @@
     "@openzeppelin/contracts": "^5.0.2",
     "circomlib": "^2.0.5",
     "dotenv": "^16.4.5",
-    "snarkjs": "^0.7.4"
+    "snarkjs": "^0.7.4",
+    "circomlibjs": "^0.1.7"
   }
 }

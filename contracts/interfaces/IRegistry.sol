@@ -27,6 +27,8 @@ interface IRegistry {
     event StakeLocked(address indexed member, uint64 until);
     event Slashed(address indexed member, uint256 amount, bytes32 indexed reason, address beneficiary);
     event ReputationChanged(address indexed member, int256 delta, int256 newScore);
+    event MinStakeUpdated(uint256 oldValue, uint256 newValue);
+    event TreasuryUpdated(address indexed oldTreasury, address indexed newTreasury);
 
     // ------------------------------------------------------------------
     // Admin (consortium governance; a multisig in a real deployment)

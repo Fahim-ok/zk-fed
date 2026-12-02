@@ -1,0 +1,17 @@
+attack,defense,accuracy_mean,accuracy_std,asr_mean,asr_std,rejected_by_proof
+none,fedavg,0.9407,0.0115,0.0000,0.0000,0.0000
+none,zk-bound,0.9407,0.0115,0.0000,0.0000,0.0000
+none,multikrum,0.9215,0.0242,0.0000,0.0000,0.0000
+none,zk-fedchain,0.9215,0.0242,0.0000,0.0000,0.0000
+label_flip,fedavg,0.7800,0.0631,0.0000,0.0000,0.0000
+label_flip,zk-bound,0.7800,0.0631,0.0000,0.0000,0.0000
+label_flip,multikrum,0.9259,0.0263,0.0000,0.0000,0.0000
+label_flip,zk-fedchain,0.9126,0.0294,0.0008,0.0012,36.3333
+boosted_backdoor,fedavg,0.9074,0.0241,1.0000,0.0000,0.0000
+boosted_backdoor,zk-bound,0.9259,0.0246,0.0000,0.0000,60.0000
+boosted_backdoor,multikrum,0.9259,0.0246,0.0000,0.0000,0.0000
+boosted_backdoor,zk-fedchain,0.9030,0.0306,0.0008,0.0012,60.0000
+adaptive_backdoor,fedavg,0.9333,0.0083,0.9992,0.0012,0.0000
+adaptive_backdoor,zk-bound,0.9333,0.0083,0.9992,0.0012,0.0000
+adaptive_backdoor,multikrum,0.9259,0.0246,0.0000,0.0000,0.0000
+adaptive_backdoor,zk-fedchain,0.9259,0.0246,0.0000,0.0000,0.0000

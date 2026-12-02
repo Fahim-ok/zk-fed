@@ -46,6 +46,7 @@ contract Registry is IRegistry, AccessControl, ReentrancyGuard {
     error StakeIsLocked(uint64 until);
     error InsufficientStake(uint256 requested, uint256 available);
     error TransferFailed();
+    error ZeroAmount();
 
     /**
      * @param minStake_ Minimum stake (wei) for a member to be eligible for a round.
@@ -91,12 +92,14 @@ contract Registry is IRegistry, AccessControl, ReentrancyGuard {
 
     /// @notice Updates the minimum stake required for eligibility.
     function setMinStake(uint256 newMinStake) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        emit MinStakeUpdated(minStake, newMinStake);
         minStake = newMinStake;
     }
 
     /// @notice Updates the treasury that receives unassigned slashed ETH.
     function setTreasury(address newTreasury) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (newTreasury == address(0)) revert ZeroAddress();
+        emit TreasuryUpdated(treasury, newTreasury);
         treasury = newTreasury;
     }
 
@@ -108,6 +111,7 @@ contract Registry is IRegistry, AccessControl, ReentrancyGuard {
     function depositStake() external payable {
         Member storage m = _members[msg.sender];
         if (!m.active) revert NotMember(msg.sender);
+        if (msg.value == 0) revert ZeroAmount();
         m.stake += msg.value;
         emit StakeDeposited(msg.sender, msg.value, m.stake);
     }
@@ -116,6 +120,7 @@ contract Registry is IRegistry, AccessControl, ReentrancyGuard {
     /// @dev Removed members may still withdraw what is left of their stake.
     function withdrawStake(uint256 amount) external nonReentrant {
         Member storage m = _members[msg.sender];
+        if (amount == 0) revert ZeroAmount();
         if (m.lockedUntil > block.timestamp) revert StakeIsLocked(m.lockedUntil);
         if (amount > m.stake) revert InsufficientStake(amount, m.stake);
         m.stake -= amount;

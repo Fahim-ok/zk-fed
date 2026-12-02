@@ -143,7 +143,7 @@ async function main() {
   if (process.env.SKIP_DISPUTE) return done();
 
   // ---------------------------------------------------------------
-  step(8, "Round 2: the aggregator cheats, a member challenges, the others vote");
+  step(8, "Round 2: the aggregator cheats, a member challenges, the others vote, a backup fixes it");
   await rm.startRound();
   roundId = await rm.currentRoundId();
   round = await rm.getRound(roundId);
@@ -179,9 +179,21 @@ async function main() {
   await time.increase(STEP_SECONDS + 1);
   await dr.resolve(disputeId);
   bad(agg2.name, `aggregate OVERTURNED → ${eth(CONFIG.badAggregatePenalty)} slashed, bond paid to ${challenger.name}`);
+  await pause(DELAY);
+
+  // The round is not wasted: a backup aggregator redoes the aggregation.
+  round = await rm.getRound(roundId);
+  const backup = members.find((m) => m.addr === round.aggregator);
+  ok("Contract", `assigned ${backup.name} as backup aggregator (phase ${PHASES[round.phase]})`);
+  const model2 = ethers.id("correct-model");
+  await rm.connect(backup.signer).postAggregate(roundId, model2, "ipfs://global-r2", 0b111, { value: CONFIG.aggregatorBond });
+  ok(backup.name, `posted the correct model ${short(model2)}`);
+  await time.increase(STEP_SECONDS + 1);
+  await rm.finalizeRound(roundId);
   const [latest2] = await rm.latestModel();
-  info(`global model unchanged: ${short(latest2)} (bad model never accepted)`);
-  await printTable(members, registry, token, agg2);
+  ok("Contract", `round ${roundId} finalized; honest clients rewarded; global model is now ${short(latest2)}`);
+  info("the wrong model was never accepted into the model history");
+  await printTable(members, registry, token, backup);
   done();
 }
 

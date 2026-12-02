@@ -1,0 +1,214 @@
+{
+  "verifier": "Groth16Verifier (real proofs)",
+  "rounds": [
+    {
+      "round": 1,
+      "aggregator": "Lab-F",
+      "accuracy": 0.2088888888888889,
+      "backdoor_success": 0.0,
+      "accepted": [
+        "Hospital-A",
+        "Insurer-D",
+        "Clinic-E"
+      ],
+      "rejected_by_proof": [
+        "Hospital-B"
+      ],
+      "excluded": [],
+      "disputed": false,
+      "overturned_aggregator": null,
+      "seconds": 20.7
+    },
+    {
+      "round": 2,
+      "aggregator": "Hospital-B",
+      "accuracy": 0.4688888888888889,
+      "backdoor_success": 0.0,
+      "accepted": [
+        "Hospital-A",
+        "Insurer-D",
+        "Clinic-E",
+        "Lab-F"
+      ],
+      "rejected_by_proof": [],
+      "excluded": [],
+      "disputed": false,
+      "overturned_aggregator": null,
+      "seconds": 23.9
+    },
+    {
+      "round": 3,
+      "aggregator": "Clinic-E",
+      "accuracy": 0.6422222222222222,
+      "backdoor_success": 0.0,
+      "accepted": [
+        "Insurer-D",
+        "Clinic-E",
+        "Lab-F"
+      ],
+      "rejected_by_proof": [
+        "Hospital-B"
+      ],
+      "excluded": [],
+      "disputed": true,
+      "overturned_aggregator": "Hospital-A",
+      "seconds": 24.6
+    },
+    {
+      "round": 4,
+      "aggregator": "Bank-C",
+      "accuracy": 0.6488888888888888,
+      "backdoor_success": 0.0049382716049382715,
+      "accepted": [
+        "Hospital-A",
+        "Insurer-D",
+        "Lab-F"
+      ],
+      "rejected_by_proof": [
+        "Hospital-B"
+      ],
+      "excluded": [],
+      "disputed": false,
+      "overturned_aggregator": null,
+      "seconds": 20.4
+    },
+    {
+      "round": 5,
+      "aggregator": "Insurer-D",
+      "accuracy": 0.7088888888888889,
+      "backdoor_success": 0.0,
+      "accepted": [
+        "Hospital-A",
+        "Clinic-E",
+        "Lab-F"
+      ],
+      "rejected_by_proof": [
+        "Hospital-B"
+      ],
+      "excluded": [],
+      "disputed": false,
+      "overturned_aggregator": null,
+      "seconds": 20.5
+    },
+    {
+      "round": 6,
+      "aggregator": "Pharma-G",
+      "accuracy": 0.7155555555555555,
+      "backdoor_success": 0.0,
+      "accepted": [
+        "Hospital-A",
+        "Insurer-D",
+        "Lab-F"
+      ],
+      "rejected_by_proof": [
+        "Hospital-B"
+      ],
+      "excluded": [],
+      "disputed": false,
+      "overturned_aggregator": null,
+      "seconds": 20.5
+    },
+    {
+      "round": 7,
+      "aggregator": "Pharma-G",
+      "accuracy": 0.7311111111111112,
+      "backdoor_success": 0.0024691358024691358,
+      "accepted": [
+        "Hospital-A",
+        "Insurer-D",
+        "Lab-F"
+      ],
+      "rejected_by_proof": [
+        "Hospital-B"
+      ],
+      "excluded": [],
+      "disputed": false,
+      "overturned_aggregator": null,
+      "seconds": 20.0
+    },
+    {
+      "round": 8,
+      "aggregator": "Clinic-E",
+      "accuracy": 0.7488888888888889,
+      "backdoor_success": 0.0,
+      "accepted": [
+        "Hospital-A",
+        "Insurer-D",
+        "Lab-F"
+      ],
+      "rejected_by_proof": [
+        "Hospital-B"
+      ],
+      "excluded": [],
+      "disputed": false,
+      "overturned_aggregator": null,
+      "seconds": 20.4
+    }
+  ],
+  "members": [
+    {
+      "member": "Hospital-A",
+      "behavior": "honest (posted a wrong model as aggregator in round 3)",
+      "stake_eth": 0.04,
+      "reputation": -3,
+      "rewards_fcr": 70.0
+    },
+    {
+      "member": "Hospital-B",
+      "behavior": "boosted_backdoor",
+      "stake_eth": 0.015,
+      "reputation": 0,
+      "rewards_fcr": 5.0
+    },
+    {
+      "member": "Bank-C",
+      "behavior": "adaptive_backdoor",
+      "stake_eth": 0.05,
+      "reputation": -7,
+      "rewards_fcr": 5.0
+    },
+    {
+      "member": "Insurer-D",
+      "behavior": "honest",
+      "stake_eth": 0.05,
+      "reputation": 7,
+      "rewards_fcr": 75.0
+    },
+    {
+      "member": "Clinic-E",
+      "behavior": "honest",
+      "stake_eth": 0.05,
+      "reputation": 1,
+      "rewards_fcr": 50.0
+    },
+    {
+      "member": "Lab-F",
+      "behavior": "honest",
+      "stake_eth": 0.05,
+      "reputation": 7,
+      "rewards_fcr": 75.0
+    },
+    {
+      "member": "Pharma-G",
+      "behavior": "honest",
+      "stake_eth": 0.05,
+      "reputation": -6,
+      "rewards_fcr": 10.0
+    }
+  ],
+  "gas_median": {
+    "DisputeResolver.castVote": 66074,
+    "DisputeResolver.openChallenge": 440602,
+    "DisputeResolver.resolve": 175270,
+    "Registry.addMember": 97231,
+    "Registry.depositStake": 47531,
+    "RoundManager.advancePhase": 45244,
+    "RoundManager.finalizeRound": 217978,
+    "RoundManager.postAggregate": 231054,
+    "RoundManager.revealUpdate": 146368,
+    "RoundManager.startRound": 144426,
+    "RoundManager.submitUpdate": 355161
+  },
+  "proof_ms_mean": 3767,
+  "proofs": 41
+}

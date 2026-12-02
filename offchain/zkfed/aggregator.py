@@ -2,12 +2,15 @@
 
 Responsibilities in one round:
   1. read the revealed submissions (CID + salt) from the contract,
-  2. download each update from IPFS and re-check it against its commitment,
+  2. download each update and re-check it against its on-chain commitment
+     (Poseidon, same definition as the circuit),
   3. run a deterministic robust aggregation rule on the verified updates,
-  4. upload the new global adapter to IPFS and call postAggregate with a bond.
+  4. store the new global model and call postAggregate with a bond.
 
-The aggregation must be deterministic (fixed ordering by submission index,
-no randomness), because challengers re-run exactly the same computation.
+Determinism matters because challengers re-run exactly the same computation
+and compare model hashes. Everything below therefore works on the quantized
+integer updates (exact distances, integer mean with a fixed rounding rule),
+ordered by submission index, with no randomness.
 """
 
 from __future__ import annotations
@@ -15,14 +18,14 @@ from __future__ import annotations
 import numpy as np
 from web3 import Web3
 
-from .chain import FedChain
+from .commitment import compute_commitments
 from .config import NodeConfig
-from .ipfs import IPFSClient
-
+from .ipfs import make_store
 
 # ----------------------------------------------------------------------
 # Robust aggregation rules (pure functions, shared with the challenger)
 # ----------------------------------------------------------------------
+
 
 def multi_krum(updates: np.ndarray, num_byzantine: int, num_selected: int | None = None) -> tuple[np.ndarray, list[int]]:
     """Multi-Krum (Blanchard et al., 2017).
@@ -36,7 +39,7 @@ def multi_krum(updates: np.ndarray, num_byzantine: int, num_selected: int | None
         num_selected: m, number of updates to keep (default n - f).
 
     Returns:
-        (aggregate, selected indices in ascending order)
+        (mean of the selected updates, selected row indices in ascending order)
     """
     n = updates.shape[0]
     f = num_byzantine
@@ -59,6 +62,29 @@ def trimmed_mean(updates: np.ndarray, trim_ratio: float = 0.1) -> np.ndarray:
     return s[t : n - t].mean(axis=0)
 
 
+def integer_mean(q_updates: np.ndarray) -> np.ndarray:
+    """Exact, platform-independent mean of integer updates (round half up)."""
+    q = np.asarray(q_updates, dtype=np.int64)
+    m = q.shape[0]
+    return (2 * q.sum(axis=0) + m) // (2 * m)
+
+
+def robust_aggregate(q_updates: np.ndarray, rule: str = "multikrum", num_byzantine: int = 1) -> tuple[np.ndarray, list[int]]:
+    """Deterministic aggregation of quantized updates.
+
+    Returns (integer aggregate, accepted row indices).
+    """
+    q = np.asarray(q_updates, dtype=np.int64)
+    n = q.shape[0]
+    if rule == "mean" or n <= num_byzantine + 2:
+        selected = list(range(n))  # too few updates for Multi-Krum; keep all
+    elif rule == "multikrum":
+        _, selected = multi_krum(q, num_byzantine)
+    else:
+        raise ValueError(f"unknown rule {rule!r}")
+    return integer_mean(q[selected]), selected
+
+
 def to_bitmap(indices: list[int]) -> int:
     """Encodes accepted submission indices as the uint256 bitmap used on-chain."""
     bitmap = 0
@@ -67,51 +93,83 @@ def to_bitmap(indices: list[int]) -> int:
     return bitmap
 
 
+def params_to_bytes(params: np.ndarray) -> bytes:
+    return np.asarray(params, dtype="<f8").tobytes()
+
+
+def params_from_bytes(data: bytes) -> np.ndarray:
+    return np.frombuffer(data, dtype="<f8").copy()
+
+
+def update_to_bytes(q: np.ndarray) -> bytes:
+    return np.asarray(q, dtype="<i2").tobytes()
+
+
+def update_from_bytes(data: bytes) -> np.ndarray:
+    return np.frombuffer(data, dtype="<i2").astype(np.int64)
+
+
 # ----------------------------------------------------------------------
 # Node logic
 # ----------------------------------------------------------------------
 
-class Aggregator:
-    def __init__(self, cfg: NodeConfig, num_byzantine: int = 1):
-        self.cfg = cfg
-        self.chain = FedChain(cfg)
-        self.ipfs = IPFSClient(cfg.ipfs_api_url)
-        self.num_byzantine = num_byzantine
 
-    def fetch_revealed_updates(self, round_id: int) -> list[tuple[int, str, np.ndarray]]:
-        """Returns (submission index, client, quantized update) for every revealed submission."""
-        out = []
+class Aggregator:
+    """Aggregates one round. `chain` is a FedChain bound to the aggregator's account."""
+
+    def __init__(self, cfg: NodeConfig, chain, store=None, num_byzantine: int = 1, rule: str = "multikrum"):
+        self.cfg = cfg
+        self.chain = chain
+        self.store = store or make_store(cfg)
+        self.num_byzantine = num_byzantine
+        self.rule = rule
+        self.rejected: list[str] = []  # clients whose revealed file did not match the commitment
+
+    def fetch_verified_updates(self, round_id: int) -> list[tuple[int, str, np.ndarray]]:
+        """(submission index, client, quantized update) for every revealed update
+        whose file matches its on-chain commitment, ordered by index."""
+        records = []
         for client in self.chain.submitters(round_id):
             sub = self.chain.submission(round_id, client)
             if not sub["revealed"]:
                 continue
-            raw = self.ipfs.cat(sub["updateCID"])
-            update = np.frombuffer(raw, dtype=np.int16).astype(np.int64)
-            if not self.commitment_matches(update, sub["salt"], round_id, client, sub["commitment"]):
-                continue  # file does not match what was proven; excluded from aggregation
-            out.append((sub["index"], client, update))
-        return sorted(out, key=lambda t: t[0])
+            try:
+                q = update_from_bytes(self.store.cat(sub["updateCID"]))
+            except (OSError, ValueError):
+                self.rejected.append(client)
+                continue
+            records.append((sub["index"], client, q, sub))
+        if not records:
+            return []
 
-    def commitment_matches(self, update: np.ndarray, salt: int, round_id: int, client: str, commitment: int) -> bool:
-        """Recomputes Poseidon(chain(packed update), salt, roundId, client) and compares.
+        expected = compute_commitments(
+            self.cfg,
+            [{"delta": q, "salt": s["salt"], "round_id": round_id, "client": c} for _, c, q, s in records],
+        )
+        verified = []
+        for (index, client, q, sub), want in zip(records, expected):
+            if want == sub["commitment"]:
+                verified.append((index, client, q))
+            else:
+                self.rejected.append(client)  # revealed file differs from what was proven
+        return sorted(verified, key=lambda t: t[0])
 
-        TODO: call circomlibjs' Poseidon through a small Node helper (or a
-        Python Poseidon port) using the same packing as the circuit.
-        """
-        raise NotImplementedError("Poseidon re-check is planned for milestone 3")
+    def compute_aggregate(self, round_id: int) -> tuple[bytes, bytes, list[int]]:
+        """Returns (new model file, keccak256 hash, accepted submission indices)."""
+        _, prev_cid, _ = self.chain.latest_model()
+        global_params = params_from_bytes(self.store.cat(prev_cid))
+        records = self.fetch_verified_updates(round_id)
+        if not records:
+            raise RuntimeError("no verified updates to aggregate")
+        q = np.stack([r[2] for r in records])
+        agg, rows = robust_aggregate(q, self.rule, self.num_byzantine)
+        new_params = global_params + agg[: global_params.size].astype(np.float64) / self.cfg.quant_scale
+        model_bytes = params_to_bytes(new_params)
+        return model_bytes, Web3.keccak(model_bytes), [records[i][0] for i in rows]
 
-    def run_round(self, round_id: int) -> None:
-        """Aggregates one round and posts the result on-chain."""
-        records = self.fetch_revealed_updates(round_id)
-        indices = [r[0] for r in records]
-        updates = np.stack([r[2] for r in records]).astype(np.float64)
-
-        agg, selected_rows = multi_krum(updates, self.num_byzantine)
-        accepted = [indices[i] for i in selected_rows]
-
-        model_bytes = np.rint(agg).astype(np.int16).tobytes()
-        model_cid = self.ipfs.add_bytes(model_bytes, name=f"global-r{round_id}.bin")
-        model_hash = Web3.keccak(model_bytes)
-
-        bond = self.chain.round_manager.functions.getConfig().call()[7]  # aggregatorBond
-        self.chain.post_aggregate(round_id, model_hash, model_cid, to_bitmap(accepted), bond)
+    def run_round(self, round_id: int):
+        """Aggregates `round_id` and posts the result on-chain; returns the receipt."""
+        model_bytes, model_hash, accepted = self.compute_aggregate(round_id)
+        cid = self.store.add_bytes(model_bytes, name=f"global-r{round_id}.bin")
+        bond = self.chain.config()["aggregatorBond"]
+        return self.chain.post_aggregate(round_id, model_hash, cid, to_bitmap(accepted), bond)

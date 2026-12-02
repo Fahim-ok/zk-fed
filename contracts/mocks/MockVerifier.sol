@@ -11,10 +11,16 @@ import {IGroth16Verifier} from "../interfaces/IGroth16Verifier.sol";
  */
 contract MockVerifier is IGroth16Verifier {
     bool public result = true;
+    bool public shouldRevert;
 
     /// @notice Sets the value returned by verifyProof (used to simulate a bad proof).
     function setResult(bool newResult) external {
         result = newResult;
+    }
+
+    /// @notice Makes verifyProof revert (used to test the caller's error handling).
+    function setRevert(bool newShouldRevert) external {
+        shouldRevert = newShouldRevert;
     }
 
     /// @inheritdoc IGroth16Verifier
@@ -23,6 +29,7 @@ contract MockVerifier is IGroth16Verifier {
         view
         returns (bool)
     {
+        require(!shouldRevert, "MockVerifier: forced failure");
         return result;
     }
 }

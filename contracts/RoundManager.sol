@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IRoundManager} from "./interfaces/IRoundManager.sol";
 import {IRegistry} from "./interfaces/IRegistry.sol";
@@ -18,18 +19,31 @@ import {FedTypes} from "./libraries/FedTypes.sol";
  *
  * @dev What lives on-chain: round phases and deadlines, Poseidon commitments,
  *      IPFS CIDs, model hashes and the accepted set. What stays off-chain:
- *      LoRA training, proof generation, update files (IPFS) and robust
+ *      local training, proof generation, update files (IPFS) and robust
  *      aggregation (Multi-Krum / trimmed mean).
  *
- *      Draft status (CSE 540 milestone): the round state machine, proof
- *      check and settlement are written; open items are marked TODO.
+ *      Roles (OpenZeppelin AccessControl):
+ *        - DEFAULT_ADMIN_ROLE    consortium governance: setConfig, role management
+ *        - PAUSER_ROLE           emergency stop for new rounds and new submissions
+ *        - DISPUTE_RESOLVER_ROLE the DisputeResolver contract (markDisputed, resolveDispute)
+ *      All other entry points are permissionless and guarded by phase,
+ *      deadline and membership checks.
+ *
+ *      Design decisions:
+ *        - Public proof signals (bound, round, sender) come from contract
+ *          state, so proofs cannot be replayed across rounds or senders.
+ *        - Penalties follow the strength of the evidence: cryptographic
+ *          failures slash stake, statistical filtering only lowers reputation.
+ *        - A timed-out or overturned aggregator is replaced once by a backup,
+ *          so honest clients' revealed work is not wasted.
  */
-contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
+contract RoundManager is IRoundManager, AccessControl, Pausable, ReentrancyGuard {
     // ------------------------------------------------------------------
     // Constants
     // ------------------------------------------------------------------
 
     bytes32 public constant DISPUTE_RESOLVER_ROLE = keccak256("DISPUTE_RESOLVER_ROLE");
+    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
 
     /// @dev Reason codes passed to Registry.slash (indexed in the Slashed event).
     bytes32 public constant REASON_INVALID_PROOF = "INVALID_PROOF";
@@ -40,10 +54,24 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
     /// @dev Reputation changes. Statistical rejection costs reputation only, never stake.
     int256 public constant REP_ACCEPTED = 1;
     int256 public constant REP_FILTERED = -1;
+    int256 public constant REP_AGGREGATOR_TIMEOUT = -5;
     int256 public constant REP_BAD_AGGREGATOR = -10;
 
     /// @dev The accepted set is a uint256 bitmap, so a round holds at most 256 updates.
     uint16 public constant MAX_SUBMISSIONS = 256;
+
+    /// @dev Primary aggregator plus one backup.
+    uint8 public constant MAX_AGGREGATOR_ATTEMPTS = 2;
+
+    /// @dev Bounds used to validate the configuration.
+    uint64 public constant MAX_PHASE_DURATION = 30 days;
+    uint256 public constant MAX_NORM_BOUND_SQ = type(uint64).max; // the circuit compares with a 64-bit LessEqThan
+
+    /// @dev Gas forwarded to the verifier. A Groth16 check with four public
+    ///      inputs costs about 230k gas. A malformed proof (points off the
+    ///      curve) makes the pairing precompile consume all the gas it is
+    ///      given, so the cap bounds what a bad submission can cost.
+    uint256 public constant VERIFY_GAS_LIMIT = 500_000;
 
     // ------------------------------------------------------------------
     // Storage
@@ -68,6 +96,8 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
     // Errors
     // ------------------------------------------------------------------
 
+    error ZeroAddress();
+    error InvalidConfig(string reason);
     error WrongPhase(FedTypes.Phase expected, FedTypes.Phase actual);
     error PreviousRoundOpen(uint256 roundId);
     error DeadlinePassed();
@@ -84,6 +114,7 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
     error InvalidAcceptedSet();
     error NoEligibleAggregator();
     error TransferFailed();
+    error InsufficientGas(uint256 available, uint256 required);
 
     // ------------------------------------------------------------------
     // Constructor and admin
@@ -94,9 +125,9 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
      * @param verifier_ Groth16 verifier generated from circuits/norm_bound.circom.
      * @param rewardToken_ ERC-20 reward token (this contract must hold MINTER_ROLE).
      * @param config_ Round durations, norm bound, rewards, bonds and penalties.
-     * @param genesisModelHash keccak256 of the initial (pre-trained) adapter.
-     * @param genesisModelCID IPFS CID of the initial adapter.
-     * @param admin Governance address that may update the config between rounds.
+     * @param genesisModelHash keccak256 of the initial (pre-trained) model or adapter.
+     * @param genesisModelCID IPFS CID of the initial model or adapter.
+     * @param admin Governance address; receives DEFAULT_ADMIN_ROLE and PAUSER_ROLE.
      */
     constructor(
         IRegistry registry_,
@@ -107,6 +138,13 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
         string memory genesisModelCID,
         address admin
     ) {
+        if (
+            address(registry_) == address(0) || address(verifier_) == address(0)
+                || address(rewardToken_) == address(0) || admin == address(0)
+        ) revert ZeroAddress();
+        if (genesisModelHash == bytes32(0) || bytes(genesisModelCID).length == 0) revert EmptyField();
+        _validateConfig(config_);
+
         registry = registry_;
         verifier = verifier_;
         rewardToken = rewardToken_;
@@ -114,12 +152,29 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
         _latestModelHash = genesisModelHash;
         _latestModelCID = genesisModelCID;
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
+        _grantRole(PAUSER_ROLE, admin);
     }
 
     /// @notice Updates protocol parameters. Only allowed when no round is open.
     function setConfig(FedTypes.RoundConfig calldata newConfig) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _requireNoOpenRound();
+        _validateConfig(newConfig);
         _config = newConfig;
+        emit ConfigUpdated(newConfig);
+    }
+
+    /**
+     * @notice Emergency stop: blocks new rounds and new submissions.
+     * @dev Reveal, aggregation, finalization and disputes keep working while
+     *      paused, so an open round can still be settled and no stake is stuck.
+     */
+    function pause() external onlyRole(PAUSER_ROLE) {
+        _pause();
+    }
+
+    /// @notice Lifts the emergency stop.
+    function unpause() external onlyRole(PAUSER_ROLE) {
+        _unpause();
     }
 
     // ------------------------------------------------------------------
@@ -127,7 +182,7 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
     // ------------------------------------------------------------------
 
     /// @inheritdoc IRoundManager
-    function startRound() external returns (uint256 roundId) {
+    function startRound() external whenNotPaused returns (uint256 roundId) {
         _requireNoOpenRound();
 
         roundId = ++_currentRoundId;
@@ -142,7 +197,8 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
         r.challengeDeadline = r.aggregateDeadline + _config.challengeDuration; // upper bound, tightened in postAggregate
 
         r.prevModelHash = _latestModelHash;
-        r.aggregator = _selectAggregator(roundId);
+        r.aggregator = _selectAggregator(roundId, address(0), false);
+        r.aggregatorAttempts = 1;
 
         emit RoundStarted(roundId, r.aggregator, r.prevModelHash, r.commitDeadline);
     }
@@ -150,6 +206,7 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
     /// @inheritdoc IRoundManager
     function submitUpdate(uint256 roundId, uint256 commitment, FedTypes.Proof calldata proof)
         external
+        whenNotPaused
         nonReentrant
     {
         FedTypes.Round storage r = _requirePhase(roundId, FedTypes.Phase.Commit);
@@ -164,7 +221,7 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
         uint256[4] memory pubSignals =
             [commitment, _config.normBoundSq, roundId, uint256(uint160(msg.sender))];
 
-        if (!verifier.verifyProof(proof.a, proof.b, proof.c, pubSignals)) {
+        if (!_verifyProof(proof, pubSignals)) {
             // Cryptographic evidence of a bad update: slash instead of
             // reverting so the penalty is actually applied.
             registry.slash(msg.sender, _config.invalidProofPenalty, REASON_INVALID_PROOF, address(0));
@@ -184,8 +241,8 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
         });
         _submitters[roundId].push(msg.sender);
 
-        // Keep the client's stake in place until the round can no longer be disputed.
-        // TODO: extend the lock while a dispute on this round is open.
+        // Keep the client's stake in place until the round can no longer be
+        // disputed. The DisputeResolver and backup assignment extend this lock.
         registry.lockStake(msg.sender, r.challengeDeadline);
 
         emit UpdateSubmitted(roundId, msg.sender, commitment, index);
@@ -250,11 +307,11 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
             _penalizeNonRevealers(roundId);
             r.phase = FedTypes.Phase.Aggregate;
         } else if (r.phase == FedTypes.Phase.Aggregate) {
-            // Reaching here means the aggregator never posted a model.
+            // Reaching here means the current aggregator never posted a model.
             if (block.timestamp <= r.aggregateDeadline) revert PhaseNotOver();
             registry.slash(r.aggregator, _config.aggregatorTimeoutPenalty, REASON_AGGREGATOR_TIMEOUT, address(0));
-            // TODO: re-select a backup aggregator instead of closing the round.
-            r.phase = FedTypes.Phase.Finalized;
+            registry.adjustReputation(r.aggregator, REP_AGGREGATOR_TIMEOUT);
+            if (!_assignBackupAggregator(roundId, r)) r.phase = FedTypes.Phase.Finalized;
         } else {
             revert WrongPhase(FedTypes.Phase.Commit, r.phase);
         }
@@ -288,6 +345,7 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
         nonReentrant
     {
         FedTypes.Round storage r = _requirePhase(roundId, FedTypes.Phase.Disputed);
+        if (challenger == address(0)) revert ZeroAddress();
 
         if (aggregateUpheld) {
             _settleAcceptedAggregate(roundId, r);
@@ -296,18 +354,24 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
 
         // Aggregate overturned: the model is rejected, the aggregator loses
         // its bond (paid to the challenger) and part of its stake.
+        address badAggregator = r.aggregator;
         uint256 bond = r.aggregatorBond;
         r.aggregatorBond = 0;
-        r.phase = FedTypes.Phase.Finalized;
+        r.modelHash = bytes32(0);
+        r.modelCID = "";
+        r.acceptedBitmap = 0;
 
-        registry.slash(r.aggregator, _config.badAggregatePenalty, REASON_BAD_AGGREGATE, challenger);
-        registry.adjustReputation(r.aggregator, REP_BAD_AGGREGATOR);
-        _send(challenger, bond);
-
-        // TODO: honest clients of this round are not rewarded yet; a follow-up
-        // round should re-aggregate their revealed updates.
+        registry.slash(badAggregator, _config.badAggregatePenalty, REASON_BAD_AGGREGATE, challenger);
+        registry.adjustReputation(badAggregator, REP_BAD_AGGREGATOR);
         emit AggregateOverturned(roundId, challenger);
-        emit PhaseAdvanced(roundId, FedTypes.Phase.Finalized);
+
+        // Give the round a second chance with a backup aggregator, so the
+        // honest clients' revealed updates are still aggregated and rewarded.
+        r.phase = FedTypes.Phase.Aggregate;
+        if (!_assignBackupAggregator(roundId, r)) r.phase = FedTypes.Phase.Finalized;
+        emit PhaseAdvanced(roundId, r.phase);
+
+        _send(challenger, bond);
     }
 
     // ------------------------------------------------------------------
@@ -366,17 +430,18 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
             }
         }
 
-        rewardToken.mint(r.aggregator, _config.aggregatorReward);
-        uint256 bond = r.aggregatorBond;
-        r.aggregatorBond = 0;
-        _send(r.aggregator, bond);
-
         _latestModelHash = r.modelHash;
         _latestModelCID = r.modelCID;
         _latestModelRound = roundId;
 
         emit RoundFinalized(roundId, r.modelHash, rewarded);
         emit PhaseAdvanced(roundId, FedTypes.Phase.Finalized);
+
+        // Interactions last: mint the aggregator reward and refund its bond.
+        rewardToken.mint(r.aggregator, _config.aggregatorReward);
+        uint256 bond = r.aggregatorBond;
+        r.aggregatorBond = 0;
+        _send(r.aggregator, bond);
     }
 
     /// @dev Slashes every client that committed in this round but did not reveal.
@@ -387,6 +452,33 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
                 registry.slash(clients[i], _config.noRevealPenalty, REASON_NO_REVEAL, address(0));
             }
         }
+    }
+
+    /**
+     * @dev Replaces the current aggregator with a backup (at most once per
+     *      round), opens a fresh aggregation window and extends the stake
+     *      locks of everyone involved. Returns false if no backup is allowed
+     *      or none is eligible; the caller then closes the round.
+     */
+    function _assignBackupAggregator(uint256 roundId, FedTypes.Round storage r) private returns (bool) {
+        if (r.aggregatorAttempts >= MAX_AGGREGATOR_ATTEMPTS) return false;
+        address previous = r.aggregator;
+        address backup = _selectAggregator(roundId, previous, true);
+        if (backup == address(0)) return false;
+
+        r.aggregator = backup;
+        r.aggregatorAttempts += 1;
+        r.aggregateDeadline = uint64(block.timestamp) + _config.aggregateDuration;
+        r.challengeDeadline = r.aggregateDeadline + _config.challengeDuration;
+
+        address[] storage clients = _submitters[roundId];
+        for (uint256 i = 0; i < clients.length; i++) {
+            registry.lockStake(clients[i], r.challengeDeadline);
+        }
+        registry.lockStake(backup, r.challengeDeadline);
+
+        emit AggregatorReassigned(roundId, previous, backup, r.aggregateDeadline);
+        return true;
     }
 
     /// @dev The accepted set may only contain submissions that exist and were revealed.
@@ -402,18 +494,56 @@ contract RoundManager is IRoundManager, AccessControl, ReentrancyGuard {
     /**
      * @dev Picks a staked member as aggregator, starting from a pseudo-random
      *      position. block.prevrandao can be biased by block proposers, which
-     *      is acceptable for the course prototype.
-     *      TODO: use a VRF or a commit-reveal beacon in a production version.
+     *      is acceptable for a permissioned consortium; a public deployment
+     *      should use a VRF or a commit-reveal beacon instead.
+     * @param exclude Member that must not be picked (the failed aggregator), or address(0).
+     * @param allowNone If true, returns address(0) instead of reverting when nobody is eligible.
      */
-    function _selectAggregator(uint256 roundId) private view returns (address) {
+    function _selectAggregator(uint256 roundId, address exclude, bool allowNone) private view returns (address) {
         uint256 n = registry.memberCount();
-        if (n == 0) revert NoEligibleAggregator();
-        uint256 start = uint256(keccak256(abi.encode(block.prevrandao, roundId))) % n;
-        for (uint256 i = 0; i < n; i++) {
-            address candidate = registry.memberAt((start + i) % n);
-            if (registry.isEligible(candidate)) return candidate;
+        if (n > 0) {
+            uint256 start = uint256(keccak256(abi.encode(block.prevrandao, roundId, exclude))) % n;
+            for (uint256 i = 0; i < n; i++) {
+                address candidate = registry.memberAt((start + i) % n);
+                if (candidate != exclude && registry.isEligible(candidate)) return candidate;
+            }
         }
+        if (allowNone) return address(0);
         revert NoEligibleAggregator();
+    }
+
+    /**
+     * @dev Runs the Groth16 check with a fixed gas budget. A verifier that
+     *      reverts or runs out of gas counts as an invalid proof.
+     *
+     *      Under EIP-150 a call receives at most 63/64 of the remaining gas, so
+     *      the function first requires enough gas for the verifier to get its
+     *      full budget. Without this check, a client whose transaction is short
+     *      of gas could be slashed for a valid proof.
+     */
+    function _verifyProof(FedTypes.Proof calldata proof, uint256[4] memory pubSignals) private view returns (bool) {
+        uint256 required = VERIFY_GAS_LIMIT + VERIFY_GAS_LIMIT / 63 + 10_000;
+        uint256 available = gasleft();
+        if (available < required) revert InsufficientGas(available, required);
+        try verifier.verifyProof{gas: VERIFY_GAS_LIMIT}(proof.a, proof.b, proof.c, pubSignals) returns (bool ok) {
+            return ok;
+        } catch {
+            return false;
+        }
+    }
+
+    /// @dev Rejects configurations that would break the round schedule or the circuit.
+    function _validateConfig(FedTypes.RoundConfig memory c) private pure {
+        if (c.commitDuration == 0 || c.revealDuration == 0 || c.aggregateDuration == 0 || c.challengeDuration == 0)
+        {
+            revert InvalidConfig("zero duration");
+        }
+        if (
+            c.commitDuration > MAX_PHASE_DURATION || c.revealDuration > MAX_PHASE_DURATION
+                || c.aggregateDuration > MAX_PHASE_DURATION || c.challengeDuration > MAX_PHASE_DURATION
+        ) revert InvalidConfig("duration too long");
+        if (c.normBoundSq == 0 || c.normBoundSq > MAX_NORM_BOUND_SQ) revert InvalidConfig("norm bound out of range");
+        if (c.aggregatorBond == 0) revert InvalidConfig("zero aggregator bond");
     }
 
     function _requirePhase(uint256 roundId, FedTypes.Phase expected)

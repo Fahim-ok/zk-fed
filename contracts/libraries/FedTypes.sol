@@ -74,6 +74,7 @@ library FedTypes {
         string modelCID; // IPFS CID of the new global adapter file
         uint256 acceptedBitmap; // bit i set => submission with index i was aggregated
         uint16 numSubmissions;
+        uint8 aggregatorAttempts; // 1 = primary aggregator; 2 = backup after a timeout or overturned aggregate
     }
 
     /// @notice One client's contribution to a round.
