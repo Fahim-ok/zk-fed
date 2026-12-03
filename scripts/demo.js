@@ -5,6 +5,10 @@
 // Runs on Hardhat's in-process chain, so nothing needs to be started first.
 // Every on-chain action is printed with the stakeholder who performed it.
 // Set SKIP_DISPUTE=1 to stop after round 1 (shorter demo).
+// Set DEMO_STEP=1 to pause before each step until Enter is pressed (for
+// presenting), and DEMO_DELAY_MS to slow the output (default 350 ms).
+// Add --network localhost (with `npx hardhat node` running) to see every
+// transaction, its gas and its block in the node's terminal.
 //
 // Note: proofs are checked by MockVerifier here so the demo runs in seconds.
 // The real snarkjs Groth16Verifier has the same interface (IGroth16Verifier).
@@ -13,7 +17,29 @@ const { time } = require("@nomicfoundation/hardhat-network-helpers");
 
 // ---------- console helpers ----------
 const C = { b: "\x1b[1m", dim: "\x1b[2m", g: "\x1b[32m", r: "\x1b[31m", y: "\x1b[33m", c: "\x1b[36m", x: "\x1b[0m" };
-const step = (n, title) => console.log(`\n${C.b}${C.c}STEP ${n}  ${title}${C.x}`);
+const STEP_MODE = Boolean(process.env.DEMO_STEP);
+let lines; // created on first use, so the plain demo never touches stdin
+const waitForEnter = () => {
+  if (!lines) {
+    const rl = require("readline").createInterface({ input: process.stdin });
+    lines = { queued: 0, waiting: null, closed: false, rl };
+    rl.on("line", () => (lines.waiting ? (lines.waiting(), (lines.waiting = null)) : lines.queued++));
+    rl.on("close", () => {
+      lines.closed = true;
+      if (lines.waiting) lines.waiting();
+    });
+  }
+  process.stdout.write(`\n  ${C.dim}(press Enter for the next step)${C.x}`);
+  if (lines.queued > 0 || lines.closed) {
+    lines.queued = Math.max(0, lines.queued - 1);
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => (lines.waiting = resolve));
+};
+const step = async (n, title) => {
+  if (STEP_MODE && n > 1) await waitForEnter();
+  console.log(`\n${C.b}${C.c}STEP ${n}  ${title}${C.x}`);
+};
 const ok = (who, msg) => console.log(`  ${C.g}✔${C.x} ${C.b}${who.padEnd(11)}${C.x} ${msg}`);
 const bad = (who, msg) => console.log(`  ${C.r}✘${C.x} ${C.b}${who.padEnd(11)}${C.x} ${msg}`);
 const info = (msg) => console.log(`  ${C.dim}${msg}${C.x}`);
@@ -52,7 +78,7 @@ async function main() {
   info("Local Hardhat chain · proofs checked by MockVerifier (same interface as the Groth16 verifier)");
 
   // ---------------------------------------------------------------
-  step(1, "Deploy the contracts (Admin = consortium governance)");
+  await step(1, "Deploy the contracts (Admin = consortium governance)");
   const token = await ethers.deployContract("FedRewardToken", [admin.address]);
   const registry = await ethers.deployContract("Registry", [ethers.parseEther("1"), treasury.address, admin.address]);
   const verifier = await ethers.deployContract("MockVerifier");
@@ -73,7 +99,7 @@ async function main() {
   await pause(DELAY);
 
   // ---------------------------------------------------------------
-  step(2, "Organizations join the consortium and lock a deposit (stake)");
+  await step(2, "Organizations join the consortium and lock a deposit (stake)");
   for (const m of members) {
     await registry.addMember(m.addr);
     await registry.connect(m.signer).depositStake({ value: ethers.parseEther("1") });
@@ -82,7 +108,7 @@ async function main() {
   }
 
   // ---------------------------------------------------------------
-  step(3, "Start training round 1 (anyone can start it — no central server)");
+  await step(3, "Start training round 1 (anyone can start it — no central server)");
   await rm.startRound();
   let roundId = await rm.currentRoundId();
   let round = await rm.getRound(roundId);
@@ -95,7 +121,7 @@ async function main() {
   await pause(DELAY);
 
   // ---------------------------------------------------------------
-  step(4, "Commit phase: each client trains locally and submits commitment + ZK proof");
+  await step(4, "Commit phase: each client trains locally and submits commitment + ZK proof");
   for (const [i, c] of [c1, c2, c3].entries()) {
     const commitment = BigInt(ethers.id(`update-${c.name}`)) % (1n << 250n);
     const rc = await (await rm.connect(c.signer).submitUpdate(roundId, commitment, PROOF)).wait();
@@ -111,7 +137,7 @@ async function main() {
   await pause(DELAY);
 
   // ---------------------------------------------------------------
-  step(5, "Reveal phase: clients publish where their update is stored (IPFS)");
+  await step(5, "Reveal phase: clients publish where their update is stored (IPFS)");
   await time.increase(STEP_SECONDS + 1);
   await rm.advancePhase(roundId);
   for (const [i, c] of [c1, c2, c3].entries()) {
@@ -123,7 +149,7 @@ async function main() {
   await pause(DELAY);
 
   // ---------------------------------------------------------------
-  step(6, "Aggregate phase: aggregator combines updates off-chain (Multi-Krum) and posts the result");
+  await step(6, "Aggregate phase: aggregator combines updates off-chain (Multi-Krum) and posts the result");
   const model1 = ethers.id("global-adapter-round-1");
   // Multi-Krum kept updates 0 and 1 and filtered update 2 (bitmap 0b011).
   await rm.connect(aggregator.signer).postAggregate(roundId, model1, "ipfs://global-r1", 0b011, { value: CONFIG.aggregatorBond });
@@ -133,7 +159,7 @@ async function main() {
   await pause(DELAY);
 
   // ---------------------------------------------------------------
-  step(7, "Finalize: no challenge, so rewards are paid and the model is recorded");
+  await step(7, "Finalize: no challenge, so rewards are paid and the model is recorded");
   await time.increase(STEP_SECONDS + 1);
   await rm.finalizeRound(roundId);
   const [latest] = await rm.latestModel();
@@ -143,7 +169,7 @@ async function main() {
   if (process.env.SKIP_DISPUTE) return done();
 
   // ---------------------------------------------------------------
-  step(8, "Round 2: the aggregator cheats, a member challenges, the others vote, a backup fixes it");
+  await step(8, "Round 2: the aggregator cheats, a member challenges, the others vote, a backup fixes it");
   await rm.startRound();
   roundId = await rm.currentRoundId();
   round = await rm.getRound(roundId);
@@ -209,6 +235,7 @@ async function printTable(members, registry, token, aggregator) {
 }
 
 function done() {
+  if (lines) lines.rl.close();
   console.log(`\n${C.b}${C.g}Demo complete.${C.x}`);
 }
 

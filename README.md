@@ -203,12 +203,20 @@ or use the WebAssembly build with `CIRCOM="npx circom2"`.
 npm run demo                    # two rounds on Hardhat's built-in chain, about 20 s
 SKIP_DISPUTE=1 npm run demo     # round 1 only
 DEMO_DELAY_MS=800 npm run demo  # slower output for presentations
+DEMO_STEP=1 npm run demo        # waits for Enter before each step
 ```
 
 The demo prints each stakeholder action: deployment, members joining and
 staking, aggregator selection, accepted proofs, a slashed invalid proof,
 reveals, Multi-Krum filtering, rewards, and a second round where a cheating
 aggregator is challenged, voted down, slashed and replaced by a backup.
+
+To see every transaction as the chain executes it, run the demo against a
+separate node: `npx hardhat node` in one terminal, then
+`npx hardhat run scripts/demo.js --network localhost` in another. The node's
+terminal prints each call (for example `RoundManager#submitUpdate`) with its
+transaction hash, gas used and block number. On Windows PowerShell, set the
+options first: `$env:DEMO_STEP=1; npx hardhat run scripts/demo.js --network localhost`.
 
 ### 8.2 Local deployment
 
